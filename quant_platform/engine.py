@@ -127,7 +127,7 @@ class Result:
     events: list[str]
 
 
-def backtest(bars: list[Bar], cfg: Config) -> Result:
+def backtest(bars: list[Bar], cfg: Config, signal=None, trade_start=0) -> Result:
     cfg.validate()
     if len(bars) < cfg.slow + 2:
         raise ValueError(f"至少需要 {cfg.slow + 2} 根行情")
@@ -147,6 +147,8 @@ def backtest(bars: list[Bar], cfg: Config) -> Result:
     closes = []
     slip = cfg.tick_size * cfg.slippage_ticks
     max_dd = 0.0
+    diagnostics = {'entry_attempts': 0, 'risk_rejections': 0, 'margin_rejections': 0,
+                   'minimum_risk_per_contract': None, 'minimum_margin_per_contract': None}
 
     def equity_at(price):
         return cash + side * qty * cfg.multiplier * (price - entry)
@@ -176,10 +178,18 @@ def backtest(bars: list[Bar], cfg: Config) -> Result:
                 events.append(f"{date}：开盘回撤触发熔断")
         if side and target != side:
             close(b.open, date, "信号反转")
-        if not side and target and not halted and i < len(bars) - 1:
+        if not side and target and not halted and trade_start <= i < len(bars) - 1:
             execution = b.open + target * slip
             risk_unit = execution * cfg.stop_pct * cfg.multiplier + 2 * slip * cfg.multiplier + 2 * cfg.commission
             margin_unit = execution * cfg.multiplier * cfg.margin_rate + cfg.commission
+            diagnostics['entry_attempts'] += 1
+            for key, value in [('minimum_risk_per_contract', risk_unit), ('minimum_margin_per_contract', margin_unit)]:
+                previous = diagnostics[key]
+                diagnostics[key] = value if previous is None else min(previous, value)
+            if risk_unit > max(cash, 0)*cfg.risk_per_trade:
+                diagnostics['risk_rejections'] += 1
+            if margin_unit > max(cash, 0)*cfg.max_margin:
+                diagnostics['margin_rejections'] += 1
             qty = max(0, min(cfg.max_contracts, int(max(cash, 0) * cfg.risk_per_trade / risk_unit),
                              int(max(cash, 0) * cfg.max_margin / margin_unit)))
             if qty:
@@ -213,7 +223,7 @@ def backtest(bars: list[Bar], cfg: Config) -> Result:
         if len(closes) >= cfg.slow:
             fast = sum(closes[-cfg.fast:]) / cfg.fast
             slow = sum(closes[-cfg.slow:]) / cfg.slow
-            target = 1 if fast > slow else -1 if fast < slow else 0
+            target = signal(bars[:i + 1], cfg) if signal else (1 if fast > slow else -1 if fast < slow else 0)
     net = cash - cfg.capital
     years = (bars[-1].date - bars[0].date).total_seconds() / (365.25 * 86400)
     exponent = math.log(cash / cfg.capital) / years if cash > 0 and years > 0 else None
@@ -224,6 +234,7 @@ def backtest(bars: list[Bar], cfg: Config) -> Result:
                "max_drawdown": max_dd, "trade_count": len(trades),
                "win_rate": wins / len(trades) if trades else 0,
                "total_fees": sum(t.fees for t in trades), "halted": halted,
+               'diagnostics': diagnostics,
                "start": curve[0]["date"], "end": curve[-1]["date"]}
     return Result(cfg, metrics, trades, curve, events)
 

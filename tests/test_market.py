@@ -71,7 +71,7 @@ class MarketTests(unittest.TestCase):
         app.run()
         app.use_demo()
         self.assertIsNone(app.result)
-        self.assertEqual(app.metric_values['final_equity'].get(), '—')
+        self.assertEqual(app.metric_values['final_equity'].get(), '待回测')
 
 
 if __name__ == '__main__':

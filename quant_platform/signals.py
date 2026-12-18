@@ -31,10 +31,14 @@ def analyze(quote: Quote, bars: list[Bar], cfg: Config, verified=False, now=None
                abs(completed[i].high - completed[i - 1].close),
                abs(completed[i].low - completed[i - 1].close)) for i in range(len(completed) - 14, len(completed))]
     atr = sum(trs) / 14
-    levels = f'上轨 {upper:,.2f} / 下轨 {lower:,.2f} / ATR14 {atr:.2f}'
+    levels = (f'上轨 {upper:,.2f} / 下轨 {lower:,.2f} / ATR14 {atr:.2f}\n'
+              f'现价 {quote.price:,.2f} / 距上轨 {upper-quote.price:+.2f} / 距下轨 {quote.price-lower:+.2f} 元/吨\n'
+              f'报价 {quote.timestamp:%H:%M:%S} / 已完成K线 {last.date:%H:%M}')
     side = 1 if last.close > upper else -1 if last.close < lower else 0
     if not side or atr <= 0:
-        return Guidance('观察 / 等待突破', f'{levels}\n等待已完成 5 分钟收盘突破前 20 根区间')
+        state = ('盘中向上突破 / 等待收盘' if quote.price > upper else
+                 '盘中向下突破 / 等待收盘' if quote.price < lower else '观察 / 等待突破')
+        return Guidance(state, f'{levels}\n进场条件：5分钟收盘高于 {upper:,.2f} 观察做多，低于 {lower:,.2f} 观察做空；等待确认')
     if side * (quote.price - (upper if side == 1 else lower)) <= 0:
         return Guidance('突破已回落', f'{levels}\n当前价格已回到区间，等待下一次确认')
     if abs(quote.price - last.close) > atr * 0.5:
@@ -59,4 +63,4 @@ def analyze(quote: Quote, bars: list[Bar], cfg: Config, verified=False, now=None
         return Guidance('参数待核实 / ' + direction + '条件成立', detail + '\n请核实保证金、手续费与账户可用资金后启用参考')
     if not quantity:
         return Guidance('风险预算不足 / 暂停开仓', detail)
-    return Guidance(direction + '条件成立', detail + '\n需人工确认盘口与持仓；当前持仓未接入', quantity)
+    return Guidance(direction + '条件成立', detail + '\n需人工确认盘口、成交及全账户资金占用', quantity)

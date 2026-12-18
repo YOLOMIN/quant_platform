@@ -1,5 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
+from .annotations import breakout_markers
 
 
 class MarketChart(ttk.Frame):
@@ -15,6 +16,10 @@ class MarketChart(ttk.Frame):
         box = ttk.Combobox(toolbar, textvariable=self.count, values=['30', '60', '120'], width=5, state='readonly')
         box.pack(side='left', padx=8)
         box.bind('<<ComboboxSelected>>', lambda _: self.draw())
+        self.overlays = []
+        self.empty_reason = '等待该合约的分钟行情…'
+        self.legend = tk.StringVar(value='▲ 多条件/空退出  ▼ 空条件/多退出 · 历史收盘突破条件，成交需确认')
+        ttk.Label(self, textvariable=self.legend, wraplength=1000).pack(anchor='w')
         self.canvas = tk.Canvas(self, bg='#101c2e', highlightthickness=0, height=260)
         self.canvas.pack(fill='both', expand=True)
         self.info = tk.StringVar(value='移动鼠标查看时间及开高低收；滚轮调整显示范围')
@@ -26,8 +31,10 @@ class MarketChart(ttk.Frame):
         self.canvas.bind('<Leave>', lambda _: self.canvas.delete('crosshair'))
         self.canvas.bind('<MouseWheel>', self.zoom)
 
-    def set_data(self, symbol, bars, quote):
+    def set_data(self, symbol, bars, quote, overlays=None, empty_reason=None):
         self.symbol, self.bars, self.quote = symbol, bars, quote
+        self.overlays = overlays or []
+        self.empty_reason = empty_reason or '等待该合约的分钟行情…'
         self.info.set(f'{symbol} · 已完成5分钟行情 · ' + (f'最新报价时间 {quote.timestamp:%m-%d %H:%M:%S}' if quote else '报价连接中断，显示历史K线'))
         self.draw()
 
@@ -42,12 +49,12 @@ class MarketChart(ttk.Frame):
         w, h = max(c.winfo_width(), 240), max(c.winfo_height(), 170)
         c.create_text(16, 20, text=f'{self.symbol} / {self.mode.get()} / 已完成K线', fill='#e2e8f0', anchor='w', tags='title')
         if not self.visible:
-            c.create_text(20, 65, text='等待该合约的分钟行情…', fill='#94a3b8', anchor='w', tags='empty')
+            c.create_text(20, 65, text=self.empty_reason, fill='#94a3b8', anchor='w', tags='empty')
             return
         lo, hi = min(b.low for b in self.visible), max(b.high for b in self.visible)
         if self.quote:
             lo, hi = min(lo, self.quote.price), max(hi, self.quote.price)
-        pad = max((hi-lo)*0.08, 0.5)
+        pad = max((hi-lo)*0.16, 0.5)
         lo, hi = lo-pad, hi+pad
         self.left, self.right, self.top, self.bottom = 80, w-85, 45, h-35
         self.step = (self.right-self.left)/len(self.visible)
@@ -68,6 +75,39 @@ class MarketChart(ttk.Frame):
                 a, b = sorted((y(bar.open), y(bar.close)))
                 c.create_rectangle(x-half, a, x+half, max(b, a+1), fill=color, outline=color, tags='candle')
             points.extend((x, y(bar.close)))
+        offset = len(self.bars)-len(self.visible)
+        for marker in breakout_markers(self.bars):
+            index = marker.index-offset
+            if not 0 <= index < len(self.visible):
+                continue
+            bar = self.visible[index]
+            x = self.left+(index+0.5)*self.step
+            yy = y(bar.low) if marker.side == 1 else y(bar.high)
+            yy += 10 if marker.side == 1 else -10
+            color = '#fb7185' if marker.side == 1 else '#34d399'
+            c.create_polygon(x, yy-5*marker.side, x-4, yy+4*marker.side, x+4, yy+4*marker.side,
+                             fill=color, tags=('signal', f'signal_{index}'))
+            c.tag_bind(f'signal_{index}', '<Enter>', lambda _, m=marker, b=bar: self.info.set(f'{self.symbol} {b.date:%m-%d %H:%M} {m.label}：收盘突破前20根区间；历史条件标记'))
+        levels = list(self.overlays)
+        if len(self.bars) >= 21:
+            prior = self.bars[-21:-1]
+            levels += [('突破多/空退出', max(b.high for b in prior), '#fb7185'),
+                       ('突破空/多退出', min(b.low for b in prior), '#34d399')]
+        outside = []
+        label_ys = []
+        for label, price, color in levels:
+            if not lo <= price <= hi:
+                outside.append(f'{label} {price:,.2f}（图外）')
+                continue
+            yy = y(price)
+            c.create_line(self.left, yy, self.right, yy, fill=color, dash=(6, 5), tags='plan_level')
+            text_y = yy-9
+            while any(abs(text_y-prev)<14 for prev in label_ys):
+                text_y += 15
+            text_y = max(self.top+6, min(self.bottom-6, text_y))
+            label_ys.append(text_y)
+            c.create_text(self.left+6, text_y, text=f'{label} {price:,.2f}', fill=color, anchor='w', tags='plan_label')
+        self.legend.set('▲ 多条件/空退出  ▼ 空条件/多退出 · 历史条件，需确认' + (' | '+' / '.join(outside) if outside else ''))
         if self.mode.get() != '5分钟K线' and len(points) >= 4:
             c.create_line(*points, fill='#5eead4', width=2, tags='price_line')
         for i in sorted({0, len(self.visible)//2, len(self.visible)-1}):

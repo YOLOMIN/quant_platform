@@ -236,6 +236,8 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(app.canvas.find_all())
             self.assertIn('83.84%', app.projection.get())
             self.assertEqual(app.inputs['capital'].get(), '50000')
+            self.assertEqual(app.inputs['multiplier'].get(), '60')
+            app.symbol.set('CJ2705')
             self.assertEqual(app.inputs['multiplier'].get(), '5')
             app.symbol.set('JM2701')
             self.assertEqual(app.inputs['multiplier'].get(), '60')

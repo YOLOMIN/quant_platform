@@ -15,6 +15,7 @@ class ChartTests(unittest.TestCase):
         self.app = Application(self.root, online=False)
         self.app.minute_bars = {'CJ2705': demo_bars(80), 'JM2701': demo_bars(35, seed=7)}
         self.app.quotes = {'CJ2705': Quote('CJ2705', '红枣', 3500, 3490, 1, datetime.now())}
+        self.app.symbol.set('CJ2705')
         self.app.update_market_chart()
         self.root.update()
 
@@ -46,6 +47,22 @@ class ChartTests(unittest.TestCase):
         chart.hover(SimpleNamespace(x=chart.left+chart.step/2))
         self.assertIn('振幅', chart.info.get())
         self.assertTrue(chart.canvas.find_withtag('crosshair'))
+
+    def test_signal_markers_and_position_levels(self):
+        from quant_platform.engine import Bar
+        from datetime import timedelta
+        chart = self.app.market_chart
+        now = datetime.now()
+        bars = [Bar(now-timedelta(minutes=5*(25-i)), 100, 102, 98, 100) for i in range(25)]
+        bars[-1] = Bar(now-timedelta(minutes=5), 100, 105, 99, 104)
+        chart.set_data('CJ2705', bars, None, [('持仓均价', 101, '#60a5fa'), ('风险退出', 200, '#f97316')])
+        self.root.update()
+        self.assertTrue(chart.canvas.find_withtag('signal'))
+        self.assertTrue(chart.canvas.find_withtag('plan_level'))
+        self.assertIn('风险退出 200.00（图外）', chart.legend.get())
+        chart.set_data('CJ2705', [], None, empty_reason='分钟行情加载失败')
+        item = chart.canvas.find_withtag('empty')[0]
+        self.assertEqual(chart.canvas.itemcget(item, 'text'), '分钟行情加载失败')
 
     def test_new_data_redraw_and_backtest_separation(self):
         self.app.minute_bars['CJ2705'] = demo_bars(25)
